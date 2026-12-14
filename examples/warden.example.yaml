@@ -1,0 +1,32 @@
+# Every list is "any of these". Inside one rule, 'access' and 'tools' must both match.
+# 'tools' are globs over whatever tool ids your resolver produces (MCP tool names, by default).
+# Access levels are read < write < destructive.
+
+max_access: write            # ceiling for every tool
+
+allow:                       # optional allowlist: anything not matched is denied
+  - tools: ["peek", "edit_*"]  # absent = no allowlist; `allow: []` = nothing allowed
+
+deny:                        # always wins over allow
+  - tools: ["edit_secrets"]
+
+require_approval:            # the user is asked, with the real arguments, before each call
+  - access: [write]
+
+resources:                   # optional: absent = paths are not checked. Present = every path a
+  - collection: "collection-1"  # call touches must be under a listed directory for its
+    read: ["/projects/a/"]   # collection, and a collection that isn't listed is refused. Access is explicit: write
+    write: ["/scratch/"]     # does not imply read. Needs a resolver that reports paths.
+
+rate_limits:                 # each rule is one shared budget for everything it matches
+  - tools: ["*"]
+    limit: 120
+    per: 60                  # seconds
+  - access: [write]
+    limit: 10
+    per: 60
+
+audit:                       # omit for no audit trail
+  file: warden.audit.jsonl   # JSON lines; stderr if omitted
+  include_arguments: true
+  fail_closed: [write, destructive]   # these don't run if their record can't be written
