@@ -3,7 +3,6 @@
 import uuid
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -39,8 +38,17 @@ class RateLimitRule(Selector):
     per: float = Field(gt=0)
 
 
-ANY_FLOW = "any"
-ANY_INDEX = "any"
+ANY = "any"
+ANY_FLOW = ANY  # kept for readability where flows are meant
+ANY_INDEX = ANY
+
+# The kinds of rule that grant access levels, and the levels each allows.
+GRANT_KINDS: dict[str, tuple[str, ...]] = {
+    "index": ("read", "write", "admin"),
+    "compute_endpoint": ("run", "manage"),
+    "function": ("run", "manage"),
+}
+KINDS = ("collection", "flow", *GRANT_KINDS)
 
 
 class ResourceRule(BaseModel):
@@ -50,35 +58,44 @@ class ResourceRule(BaseModel):
       Access is explicit: `write` does not imply `read`. Prefixes must be absolute paths.
     - `flow`: a flow the caller may run, by id, or `any` to allow every flow (for setups that limit
       other resources but keep flows open). Flow rules grant nothing else, so no `read`/`write`.
-    - `index`: a search index, by id, or `any` for every index, with `access: [read, write]` saying
-      what may be done to it. Access is explicit: `write` does not imply `read`, and `admin`
-      (changing or deleting the index, managing its roles, creating new ones) implies neither.
-      Deleting entries is writing.
-
-    New kinds (such as `compute_endpoint`) can be added without changing existing rules.
+    - `index`, `compute_endpoint`, `function`: an id, or `any` for every one, with `access`
+      saying what may be done to it (index: read, write, admin; the others: run, manage). Levels are
+      explicit and imply nothing: `write` is not `read`, and `manage`/`admin` are not `run`/`read`.
+      Whatever doesn't exist yet (a call that creates one) is allowed only by `any` with the
+      matching access.
     """
 
     model_config = _STRICT
     collection: str | None = None
     flow: str | None = None
     index: str | None = None
+    compute_endpoint: str | None = None
+    function: str | None = None
     read: list[str] = []
     write: list[str] = []
-    access: list[Literal["read", "write", "admin"]] = []  # for `index` rules only
+    access: list[str] = []  # for index, compute_endpoint and function rules only
+
+    @property
+    def kind(self) -> str:
+        return next(k for k in KINDS if getattr(self, k) is not None)
 
     @model_validator(mode="after")
     def _check(self) -> "ResourceRule":
-        kinds = [k for k in (self.collection, self.flow, self.index) if k is not None]
-        if len(kinds) != 1:
-            raise ValueError("a resource rule needs exactly one of: collection, flow, index")
-        if self.access and self.index is None:
-            raise ValueError("'access' is only for index rules; collections use read/write")
-        if self.index is not None:
-            self._check_index(self.index)
-            return self
-        if self.flow is not None:
-            self._check_flow(self.flow)
-            return self
+        named = [k for k in KINDS if getattr(self, k) is not None]
+        if len(named) != 1:
+            raise ValueError(f"a resource rule needs exactly one of: {', '.join(KINDS)}")
+        kind = named[0]
+        if self.access and kind not in GRANT_KINDS:
+            raise ValueError(f"'access' is not used by {kind} rules")
+        if kind in GRANT_KINDS:
+            self._check_grant(kind)
+        elif kind == "flow":
+            self._check_flow(self.flow or "")
+        else:
+            self._check_collection()
+        return self
+
+    def _check_collection(self) -> None:
         if not self.collection:
             raise ValueError("'collection' must not be empty")
         if not (self.read or self.write):
@@ -90,31 +107,33 @@ class ResourceRule(BaseModel):
                 raise ValueError(
                     f"{prefix!r} must be an absolute path (starting with '/') without '..'"
                 )
-        return self
 
-    def _check_index(self, index: str) -> None:
+    def _check_grant(self, kind: str) -> None:
+        value = getattr(self, kind)
         if self.read or self.write:
-            raise ValueError("an index rule takes 'access: [read, write]', not read/write lists")
+            raise ValueError(f"a {kind} rule takes 'access', not read/write lists")
+        allowed = GRANT_KINDS[kind]
         if not self.access:
-            raise ValueError(f"index {index!r} grants nothing; list 'access'")
-        if index.casefold() != ANY_INDEX:
-            try:
-                uuid.UUID(index)
-            except ValueError:
-                raise ValueError(
-                    f"index must be an index id (UUID) or {ANY_INDEX!r}, not {index!r}"
-                ) from None
+            raise ValueError(
+                f"{kind} {value!r} grants nothing; list 'access' ({', '.join(allowed)})"
+            )
+        if unknown := [a for a in self.access if a not in allowed]:
+            raise ValueError(f"{kind} access must be from {list(allowed)}, not {unknown}")
+        _check_id(kind, value)
 
     def _check_flow(self, flow: str) -> None:
         if self.read or self.write:
             raise ValueError("a flow rule can't have 'read' or 'write'; it only allows running")
-        if flow.casefold() != ANY_FLOW:
-            try:
-                uuid.UUID(flow)
-            except ValueError:
-                raise ValueError(
-                    f"flow must be a flow id (UUID) or {ANY_FLOW!r}, not {flow!r}"
-                ) from None
+        _check_id("flow", flow)
+
+
+def _check_id(kind: str, value: str) -> None:
+    if value.casefold() == ANY:
+        return
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        raise ValueError(f"{kind} must be an id (UUID) or {ANY!r}, not {value!r}") from None
 
 
 class AuditConfig(BaseModel):
@@ -144,17 +163,15 @@ class WardenConfig(BaseModel):
     @model_validator(mode="after")
     def _unique(self) -> "WardenConfig":
         rules = self.resources or []
-        collections = [r.collection.casefold() for r in rules if r.collection]
+        for kind in KINDS:
+            names = [
+                str(getattr(r, kind)).casefold() for r in rules if getattr(r, kind) is not None
+            ]
+            if len(names) != len(set(names)):
+                raise ValueError(f"each {kind} may appear only once under 'resources'")
         flows = [r.flow.casefold() for r in rules if r.flow]
-        if len(collections) != len(set(collections)):
-            raise ValueError("each collection may appear only once under 'resources'")
-        if len(flows) != len(set(flows)):
-            raise ValueError("each flow may appear only once under 'resources'")
-        if ANY_FLOW in flows and len(flows) > 1:
-            raise ValueError(f"'flow: {ANY_FLOW}' already allows every flow; remove the others")
-        indices = [r.index.casefold() for r in rules if r.index]
-        if len(indices) != len(set(indices)):
-            raise ValueError("each index may appear only once under 'resources'")
+        if ANY in flows and len(flows) > 1:
+            raise ValueError(f"'flow: {ANY}' already allows every flow; remove the others")
         return self
 
 

@@ -20,12 +20,22 @@ class Resource:
 
 
 @dataclass(frozen=True)
-class IndexUse:
-    """A search index a call uses. Deleting entries counts as writing; changing or deleting the
-    index itself, managing its roles, or creating one is "admin"."""
+class Grant:
+    """A named thing a call uses in some way, checked against the rule for that kind.
 
-    index: str
-    access: str  # "read", "write" or "admin"
+    - kind "index" (a search index): access "read", "write" or "admin". Deleting entries is
+      writing; changing or deleting the index, managing its roles, or creating one is admin.
+    - kind "compute_endpoint": access "run" (send tasks to it) or "manage" (change, lock, delete
+      or register one).
+    - kind "function" (a Compute function): access "run" or "manage" (delete or register one).
+
+    Something that doesn't exist yet (a call that creates one) is reported with an id no rule can
+    list, so only an `any` rule with that access allows it.
+    """
+
+    kind: str
+    id: str
+    access: str
 
 
 @dataclass(frozen=True)
@@ -42,8 +52,9 @@ class ToolCall:
     resources: tuple[Resource, ...] = ()
     # The ids of flows this call will start or act on. Checked against `flow` rules.
     flows: tuple[str, ...] = ()
-    # The search indices this call reads or writes. Checked against `index` rules.
-    indices: tuple[IndexUse, ...] = ()
+    # Search indices, Compute endpoints and functions this call uses. Checked against the rules of
+    # the same kind.
+    grants: tuple[Grant, ...] = ()
 
 
 DenialKind = Literal["denied", "throttled", "declined", "audit_unavailable"]

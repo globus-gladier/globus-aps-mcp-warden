@@ -9,8 +9,8 @@ from typing import Any
 
 from globus_aps_mcp_warden.audit import AuditSink, JsonlSink
 from globus_aps_mcp_warden.config import (
-    ANY_FLOW,
-    ANY_INDEX,
+    ANY,
+    GRANT_KINDS,
     RateLimitRule,
     Selector,
     WardenConfig,
@@ -21,7 +21,7 @@ from globus_aps_mcp_warden.types import (
     DEFAULT_ACCESS_LEVELS,
     Approver,
     Denied,
-    IndexUse,
+    Grant,
     Resource,
     ToolCall,
 )
@@ -54,7 +54,10 @@ class Warden:
         rules = list(enumerate(self.config.resources or ()))
         self._collections = {r.collection.casefold(): (i, r) for i, r in rules if r.collection}
         self._flows = {r.flow.casefold(): i for i, r in rules if r.flow}
-        self._indices = {r.index.casefold(): (i, r) for i, r in rules if r.index}
+        self._grants = {
+            kind: {str(getattr(r, kind)).casefold(): (i, r) for i, r in rules if r.kind == kind}
+            for kind in GRANT_KINDS
+        }
 
     def _validate_levels(self) -> None:
         cfg = self.config
@@ -114,8 +117,9 @@ class Warden:
         if cfg.resources is not None:
             parts.append(
                 "File access is limited to particular directories on particular collections,"
-                " only some flows may be run, and only some search indices may be read or written."
-                " A call that reaches outside them is refused; the error names what is allowed."
+                " only some flows may be run, and only some search indices, Compute endpoints and"
+                " functions may be used. A call that reaches outside them is refused; the error"
+                " names what is allowed."
             )
         if cfg.rate_limits:
             parts.append(
@@ -205,8 +209,8 @@ class Warden:
                     rule=rule,
                 )
 
-        for use in call.indices:
-            if (problem := self._index_problem(use)) is not None:
+        for grant in call.grants:
+            if (problem := self._grant_problem(grant)) is not None:
                 rule, why = problem
                 raise Denied(
                     "denied",
@@ -215,29 +219,29 @@ class Warden:
                     rule=rule,
                 )
 
-    def _index_problem(self, use: IndexUse) -> tuple[str, str] | None:
-        """(rule, explanation) if this index may not be used this way, else None."""
-        if use.access not in ("read", "write", "admin"):
-            return "resources (access)", f"{use.access!r} is not a kind of index access"
-        specific = self._indices.get(use.index.casefold())
-        anywhere = self._indices.get(ANY_INDEX)
-        found = [f for f in (specific, anywhere) if f is not None]
-        if any(use.access in rule.access for _, rule in found):
+    def _grant_problem(self, grant: Grant) -> tuple[str, str] | None:
+        """(rule, explanation) if this thing may not be used this way, else None."""
+        label = "search index" if grant.kind == "index" else grant.kind.replace("_", " ")
+        levels = GRANT_KINDS.get(grant.kind)
+        if levels is None or grant.access not in levels:
+            return "resources (access)", f"{grant.access!r} is not a kind of {label} access"
+        known = self._grants[grant.kind]
+        found = [f for f in (known.get(grant.id.casefold()), known.get(ANY)) if f is not None]
+        if any(grant.access in rule.access for _, rule in found):
             return None
         if not found:
             return (
-                "resources (index not listed)",
-                f"{use.index!r} is not a permitted search index",
+                f"resources ({grant.kind} not listed)",
+                f"{grant.id!r} is not a permitted {label}",
             )
-        index = found[0][0]
         return (
-            f"resources[{index}].{use.access}",
-            f"{use.access} access to search index {use.index!r} is not permitted",
+            f"resources[{found[0][0]}].{grant.access}",
+            f"{grant.access} access to {label} {grant.id!r} is not permitted",
         )
 
     def _flow_problem(self, flow: str) -> tuple[str, str] | None:
         """(rule, explanation) if this flow may not be run, else None."""
-        if ANY_FLOW in self._flows or flow.casefold() in self._flows:
+        if ANY in self._flows or flow.casefold() in self._flows:
             return None
         return "resources (flow not listed)", f"{flow!r} is not a permitted flow"
 
