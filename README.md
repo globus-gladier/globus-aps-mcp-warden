@@ -55,7 +55,8 @@ See [`examples/warden.example.yaml`](examples/warden.example.yaml) for how these
   * `collection`
     * `read` and `write` take a list of paths
   * `flow` -- a flow id that may be run, or `any`
-  * `index` -- a search index id, or `any`, with `access: [read, write]`
+  * `index` -- a search index id, or `any`, with `access: [read, write, admin]`.
+    * `admin` controls creation/deletion/other-admin-stuff
 * `audit` Path to audit logs. 
 
 

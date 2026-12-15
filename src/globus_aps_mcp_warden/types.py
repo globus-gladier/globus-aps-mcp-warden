@@ -21,10 +21,11 @@ class Resource:
 
 @dataclass(frozen=True)
 class IndexUse:
-    """A search index a call reads or writes. Deleting entries counts as writing."""
+    """A search index a call uses. Deleting entries counts as writing; changing or deleting the
+    index itself, managing its roles, or creating one is "admin"."""
 
     index: str
-    access: str  # "read" or "write"
+    access: str  # "read", "write" or "admin"
 
 
 @dataclass(frozen=True)

@@ -51,8 +51,9 @@ class ResourceRule(BaseModel):
     - `flow`: a flow the caller may run, by id, or `any` to allow every flow (for setups that limit
       other resources but keep flows open). Flow rules grant nothing else, so no `read`/`write`.
     - `index`: a search index, by id, or `any` for every index, with `access: [read, write]` saying
-      what may be done to it. Access is explicit: `write` does not imply `read`. Deleting entries
-      is writing.
+      what may be done to it. Access is explicit: `write` does not imply `read`, and `admin`
+      (changing or deleting the index, managing its roles, creating new ones) implies neither.
+      Deleting entries is writing.
 
     New kinds (such as `compute_endpoint`) can be added without changing existing rules.
     """
@@ -63,7 +64,7 @@ class ResourceRule(BaseModel):
     index: str | None = None
     read: list[str] = []
     write: list[str] = []
-    access: list[Literal["read", "write"]] = []  # for `index` rules only
+    access: list[Literal["read", "write", "admin"]] = []  # for `index` rules only
 
     @model_validator(mode="after")
     def _check(self) -> "ResourceRule":

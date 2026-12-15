@@ -217,7 +217,7 @@ class Warden:
 
     def _index_problem(self, use: IndexUse) -> tuple[str, str] | None:
         """(rule, explanation) if this index may not be used this way, else None."""
-        if use.access not in ("read", "write"):
+        if use.access not in ("read", "write", "admin"):
             return "resources (access)", f"{use.access!r} is not a kind of index access"
         specific = self._indices.get(use.index.casefold())
         anywhere = self._indices.get(ANY_INDEX)
