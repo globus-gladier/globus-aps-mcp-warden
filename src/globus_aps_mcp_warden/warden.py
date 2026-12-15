@@ -8,13 +8,20 @@ from datetime import UTC, datetime
 from typing import Any
 
 from globus_aps_mcp_warden.audit import AuditSink, JsonlSink
-from globus_aps_mcp_warden.config import ANY_FLOW, RateLimitRule, Selector, WardenConfig
+from globus_aps_mcp_warden.config import (
+    ANY_FLOW,
+    ANY_INDEX,
+    RateLimitRule,
+    Selector,
+    WardenConfig,
+)
 from globus_aps_mcp_warden.paths import segments, within
 from globus_aps_mcp_warden.ratelimit import SlidingWindow
 from globus_aps_mcp_warden.types import (
     DEFAULT_ACCESS_LEVELS,
     Approver,
     Denied,
+    IndexUse,
     Resource,
     ToolCall,
 )
@@ -47,6 +54,7 @@ class Warden:
         rules = list(enumerate(self.config.resources or ()))
         self._collections = {r.collection.casefold(): (i, r) for i, r in rules if r.collection}
         self._flows = {r.flow.casefold(): i for i, r in rules if r.flow}
+        self._indices = {r.index.casefold(): (i, r) for i, r in rules if r.index}
 
     def _validate_levels(self) -> None:
         cfg = self.config
@@ -106,8 +114,8 @@ class Warden:
         if cfg.resources is not None:
             parts.append(
                 "File access is limited to particular directories on particular collections,"
-                " and only some flows may be run. A call that reaches outside them is refused;"
-                " the error names what is allowed."
+                " only some flows may be run, and only some search indices may be read or written."
+                " A call that reaches outside them is refused; the error names what is allowed."
             )
         if cfg.rate_limits:
             parts.append(
@@ -196,6 +204,36 @@ class Warden:
                     " retry or look for a way around it.",
                     rule=rule,
                 )
+
+        for use in call.indices:
+            if (problem := self._index_problem(use)) is not None:
+                rule, why = problem
+                raise Denied(
+                    "denied",
+                    f"{call.tool} was refused: {why}. This is deployment configuration; do not"
+                    " retry or look for a way around it.",
+                    rule=rule,
+                )
+
+    def _index_problem(self, use: IndexUse) -> tuple[str, str] | None:
+        """(rule, explanation) if this index may not be used this way, else None."""
+        if use.access not in ("read", "write"):
+            return "resources (access)", f"{use.access!r} is not a kind of index access"
+        specific = self._indices.get(use.index.casefold())
+        anywhere = self._indices.get(ANY_INDEX)
+        found = [f for f in (specific, anywhere) if f is not None]
+        if any(use.access in rule.access for _, rule in found):
+            return None
+        if not found:
+            return (
+                "resources (index not listed)",
+                f"{use.index!r} is not a permitted search index",
+            )
+        index = found[0][0]
+        return (
+            f"resources[{index}].{use.access}",
+            f"{use.access} access to search index {use.index!r} is not permitted",
+        )
 
     def _flow_problem(self, flow: str) -> tuple[str, str] | None:
         """(rule, explanation) if this flow may not be run, else None."""

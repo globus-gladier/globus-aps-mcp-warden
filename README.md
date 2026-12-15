@@ -25,6 +25,22 @@ resolver.bind(mcp)  # extensions are fixed at construction, so bind afterwards
 Extensions can only be passed to the `MCPServer` constructor. If you only want it when something
 is configured, check `warden.active` first.
 
+### Basic config
+
+A basic config looks like this: 
+
+```yaml
+max_access: write            # At most, include tools that can change data.
+
+rate_limits:                 # Only allow 120 Globus API calls per-60 seconds max
+  - tools: ["*"]
+    limit: 120
+    per: 60                  # seconds
+
+audit:                       # omit for no audit trail
+  file: warden.audit.jsonl   # JSON lines; stderr if omitted
+```
+
 ### Rules
 
 See [`examples/warden.example.yaml`](examples/warden.example.yaml) for how these are configured.
@@ -38,7 +54,8 @@ See [`examples/warden.example.yaml`](examples/warden.example.yaml) for how these
 * `resources` Limit payloads. Currently supports
   * `collection`
     * `read` and `write` take a list of paths
-  * `flow_id` -- str
+  * `flow` -- a flow id that may be run, or `any`
+  * `index` -- a search index id, or `any`, with `access: [read, write]`
 * `audit` Path to audit logs. 
 
 
@@ -53,63 +70,20 @@ resources:
     write: ["/scratch/agent/"]
 ```
 
-A call can report the paths it touches (`ToolCall.resources`: collection, path, `read` or `write`; a
-delete is a write). Your resolver says which parameters are paths. The config says where they may
-point. With a `resources` section, every path must lie under a directory listed for its collection
-and access, and a collection that isn't listed is refused, so list every collection the server may
-touch.
-Without the section, paths aren't checked at all.
+A `resources` block significantly limits what payloads can be sent to the MCP Server (No resource block
+allows any paylods to any available tools)
 
-Matching is on whole path segments, and `write` does not imply `read`. A path must be absolute and
-contain no `..`, and a path the receiver may expand with wildcards is refused. `/~/` is not
-expanded; it matches only a rule that spells it out. Calls that touch no paths are unaffected.
+Adding the Collection above will only allow operations made to that collection with the specified paths,
+and reject all other calls. For example, submitting a transfer to a different collection will result in
+an MCP error. 
 
-This is a lexical check of what a caller asks for. It does not see symlinks or anything else the
-other end resolves. For a hard boundary, also restrict the paths on the collection itself.
-
-### Common setups
-
-```yaml
-# Read-only: nothing else to configure.
-max_access: read
-```
-```yaml
-# Credentials are already narrowed elsewhere, so allow everything but keep a record.
-audit: {file: warden.audit.jsonl}
-```
-```yaml
-# Write only to one scratch area of one collection; read nothing else.
-max_access: write
-resources:
-  - {collection: "<collection id>", write: ["/scratch/agent/"]}
-```
-
-An empty or missing config allows every call and installs no interceptor.
-
-### Access levels for unannotated tools
-
-`AnnotationResolver` maps MCP hints to levels: `read_only_hint` is `read`, `destructive_hint=False`
-is `write`, `destructive_hint=True` is `destructive`. A tool with no hints is treated as
-`destructive`, following the MCP spec's defaults. Change that with `default_access=`.
-
-### Servers whose tool names aren't the whole story
-
-If one tool fronts many operations (a generic "call this method" tool), supply your own `Resolver`:
-an async function from `(tool_name, arguments)` to a `ToolCall`. Return `None` only for calls that
-cannot execute anything (an unknown tool); otherwise return the most restrictive reading.
-
-### Hiding tools
-
-The extension refuses calls. Keeping a tool out of the model's tool list is the host's choice:
-call `warden.visible(tool_id, access)` before registering a tool, and `warden.notice()` for a
-sentence about approvals and limits to put in the server's instructions.
 
 ## Limits to know about
 
 - Rate limits and approvals are per process; nothing is persisted.
 - Audit files are not fsynced or tamper-evident, and records have no `principal` yet.
 - Approval needs a client with a back channel. Others fail closed.
-- Only path arguments and flow ids can be constrained so far. Other argument values (for example, an allowlist of collection IDs for tools that touch no path) can't.
+- Only input for  paths, flow ids and search indices can be constrained.
 - The extension id (`EXTENSION_ID`) is a placeholder; set a reverse-DNS id you own before publishing.
 
 ## Develop

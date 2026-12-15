@@ -20,6 +20,14 @@ class Resource:
 
 
 @dataclass(frozen=True)
+class IndexUse:
+    """A search index a call reads or writes. Deleting entries counts as writing."""
+
+    index: str
+    access: str  # "read" or "write"
+
+
+@dataclass(frozen=True)
 class ToolCall:
     """A neutral description of one tool invocation, as seen by policy, limits and audit."""
 
@@ -33,6 +41,8 @@ class ToolCall:
     resources: tuple[Resource, ...] = ()
     # The ids of flows this call will start or act on. Checked against `flow` rules.
     flows: tuple[str, ...] = ()
+    # The search indices this call reads or writes. Checked against `index` rules.
+    indices: tuple[IndexUse, ...] = ()
 
 
 DenialKind = Literal["denied", "throttled", "declined", "audit_unavailable"]

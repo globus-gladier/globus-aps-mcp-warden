@@ -3,6 +3,7 @@
 import uuid
 from fnmatch import fnmatchcase
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -39,6 +40,7 @@ class RateLimitRule(Selector):
 
 
 ANY_FLOW = "any"
+ANY_INDEX = "any"
 
 
 class ResourceRule(BaseModel):
@@ -48,6 +50,9 @@ class ResourceRule(BaseModel):
       Access is explicit: `write` does not imply `read`. Prefixes must be absolute paths.
     - `flow`: a flow the caller may run, by id, or `any` to allow every flow (for setups that limit
       other resources but keep flows open). Flow rules grant nothing else, so no `read`/`write`.
+    - `index`: a search index, by id, or `any` for every index, with `access: [read, write]` saying
+      what may be done to it. Access is explicit: `write` does not imply `read`. Deleting entries
+      is writing.
 
     New kinds (such as `compute_endpoint`) can be added without changing existing rules.
     """
@@ -55,13 +60,21 @@ class ResourceRule(BaseModel):
     model_config = _STRICT
     collection: str | None = None
     flow: str | None = None
+    index: str | None = None
     read: list[str] = []
     write: list[str] = []
+    access: list[Literal["read", "write"]] = []  # for `index` rules only
 
     @model_validator(mode="after")
     def _check(self) -> "ResourceRule":
-        if (self.collection is None) == (self.flow is None):
-            raise ValueError("a resource rule needs exactly one of: collection, flow")
+        kinds = [k for k in (self.collection, self.flow, self.index) if k is not None]
+        if len(kinds) != 1:
+            raise ValueError("a resource rule needs exactly one of: collection, flow, index")
+        if self.access and self.index is None:
+            raise ValueError("'access' is only for index rules; collections use read/write")
+        if self.index is not None:
+            self._check_index(self.index)
+            return self
         if self.flow is not None:
             self._check_flow(self.flow)
             return self
@@ -77,6 +90,19 @@ class ResourceRule(BaseModel):
                     f"{prefix!r} must be an absolute path (starting with '/') without '..'"
                 )
         return self
+
+    def _check_index(self, index: str) -> None:
+        if self.read or self.write:
+            raise ValueError("an index rule takes 'access: [read, write]', not read/write lists")
+        if not self.access:
+            raise ValueError(f"index {index!r} grants nothing; list 'access'")
+        if index.casefold() != ANY_INDEX:
+            try:
+                uuid.UUID(index)
+            except ValueError:
+                raise ValueError(
+                    f"index must be an index id (UUID) or {ANY_INDEX!r}, not {index!r}"
+                ) from None
 
     def _check_flow(self, flow: str) -> None:
         if self.read or self.write:
@@ -125,6 +151,9 @@ class WardenConfig(BaseModel):
             raise ValueError("each flow may appear only once under 'resources'")
         if ANY_FLOW in flows and len(flows) > 1:
             raise ValueError(f"'flow: {ANY_FLOW}' already allows every flow; remove the others")
+        indices = [r.index.casefold() for r in rules if r.index]
+        if len(indices) != len(set(indices)):
+            raise ValueError("each index may appear only once under 'resources'")
         return self
 
 

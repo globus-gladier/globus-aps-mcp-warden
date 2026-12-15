@@ -19,6 +19,8 @@ resources:                   # optional: absent = paths are not checked. Present
     write: ["/scratch/"]     # does not imply read. Needs a resolver that reports paths.
   - flow: "flow-id"          # a flow that may be run; unlisted flows are refused.
                              # Use "flow: any" to leave flows open. No read/write here.
+  - index: "index-id"        # a search index and what may be done to it. "index: any" covers
+    access: [read]           # every index at the access it lists. Writing does not imply reading.
 
 rate_limits:                 # each rule is one shared budget for everything it matches
   - tools: ["*"]
