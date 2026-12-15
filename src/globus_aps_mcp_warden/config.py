@@ -1,5 +1,6 @@
 """The warden config file: policy as data, kept separate from tool definitions."""
 
+import re
 import uuid
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -48,6 +49,7 @@ GRANT_KINDS: dict[str, tuple[str, ...]] = {
     "compute_endpoint": ("run", "manage"),
     "function": ("run", "manage"),
     "group": ("read", "members", "manage"),
+    "gcs_endpoint": ("read", "manage"),
 }
 KINDS = ("collection", "flow", *GRANT_KINDS)
 
@@ -59,6 +61,9 @@ class ResourceRule(BaseModel):
       Access is explicit: `write` does not imply `read`. Prefixes must be absolute paths.
     - `flow`: a flow the caller may run, by id, or `any` to allow every flow (for setups that limit
       other resources but keep flows open). Flow rules grant nothing else, so no `read`/`write`.
+    - `gcs_endpoint`: the hostname of a Globus Connect Server install (such as
+      abc123.data.globus.org, with no scheme or path), or `any`, with `access: [read, manage]`.
+      Tokens are sent to that host, so an unlisted host is refused.
     - `index`, `compute_endpoint`, `function`, `group`: an id, or `any` for every one, with `access`
       saying what may be done to it (index: read, write, admin; compute_endpoint and function: run,
       manage; group: read, members, manage). Levels are explicit and imply nothing: `write` is not
@@ -74,6 +79,7 @@ class ResourceRule(BaseModel):
     compute_endpoint: str | None = None
     function: str | None = None
     group: str | None = None
+    gcs_endpoint: str | None = None
     read: list[str] = []
     write: list[str] = []
     access: list[str] = []  # for index, compute_endpoint and function rules only
@@ -122,12 +128,25 @@ class ResourceRule(BaseModel):
             )
         if unknown := [a for a in self.access if a not in allowed]:
             raise ValueError(f"{kind} access must be from {list(allowed)}, not {unknown}")
-        _check_id(kind, value)
+        if kind == "gcs_endpoint":
+            _check_host(value)
+        else:
+            _check_id(kind, value)
 
     def _check_flow(self, flow: str) -> None:
         if self.read or self.write:
             raise ValueError("a flow rule can't have 'read' or 'write'; it only allows running")
         _check_id("flow", flow)
+
+
+_HOST = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?")
+
+
+def _check_host(value: str) -> None:
+    if value.casefold() != ANY and not _HOST.fullmatch(value):
+        raise ValueError(
+            f"gcs_endpoint must be a hostname with no scheme, port or path, or {ANY!r}: {value!r}"
+        )
 
 
 def _check_id(kind: str, value: str) -> None:

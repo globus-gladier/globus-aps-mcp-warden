@@ -244,3 +244,31 @@ async def test_creating_a_group_needs_manage_on_any():
 def test_bad_group_rules_fail_at_load(rule):
     with pytest.raises(ValidationError):
         WardenConfig.model_validate({"resources": [rule]})
+
+
+HOST = "abc123.data.globus.org"
+
+
+@pytest.mark.anyio
+async def test_a_gcs_host_is_matched_exactly_ignoring_case():
+    wd = warden({"gcs_endpoint": HOST.upper(), "access": ["read"]})
+    assert await attempt(wd, Grant("gcs_endpoint", HOST, "read")) == "done"
+    for other in ("evil.example.com", f"https://{HOST}", f"{HOST}/x", f"x.{HOST}"):
+        assert isinstance(await attempt(wd, Grant("gcs_endpoint", other, "read")), Denied), other
+    assert isinstance(await attempt(wd, Grant("gcs_endpoint", HOST, "manage")), Denied)
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"gcs_endpoint": f"https://{HOST}", "access": ["read"]},
+        {"gcs_endpoint": f"{HOST}/path", "access": ["read"]},
+        {"gcs_endpoint": f"{HOST}:443", "access": ["read"]},
+        {"gcs_endpoint": "", "access": ["read"]},
+        {"gcs_endpoint": HOST, "access": ["run"]},
+        {"gcs_endpoint": HOST},
+    ],
+)
+def test_bad_gcs_rules_fail_at_load(rule):
+    with pytest.raises(ValidationError):
+        WardenConfig.model_validate({"resources": [rule]})

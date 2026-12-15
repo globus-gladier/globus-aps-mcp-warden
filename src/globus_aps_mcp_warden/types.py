@@ -31,6 +31,9 @@ class Grant:
     - kind "group" (a Globus group): access "read" (see it and its members), "members" (add, invite,
       remove or change members) or "manage" (change or delete the group, or create one).
 
+    - kind "gcs_endpoint" (a Globus Connect Server install, by hostname): access "read" or "manage"
+      (change its collections or roles).
+
     Something that doesn't exist yet (a call that creates one) is reported with an id no rule can
     list, so only an `any` rule with that access allows it.
     """
