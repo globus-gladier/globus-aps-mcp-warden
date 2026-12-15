@@ -28,6 +28,8 @@ class Grant:
     - kind "compute_endpoint": access "run" (send tasks to it) or "manage" (change, lock, delete
       or register one).
     - kind "function" (a Compute function): access "run" or "manage" (delete or register one).
+    - kind "group" (a Globus group): access "read" (see it and its members), "members" (add, invite,
+      remove or change members) or "manage" (change or delete the group, or create one).
 
     Something that doesn't exist yet (a call that creates one) is reported with an id no rule can
     list, so only an `any` rule with that access allows it.

@@ -58,6 +58,10 @@ See [`examples/warden.example.yaml`](examples/warden.example.yaml) for how these
   * `compute_endpoint` and `function` -- a Compute endpoint or function id, or `any`
     * `access: [run, manage]`. A task needs both its endpoint and its function allowed.
     * Registering a new function needs `any` with `manage`
+  * `group` -- a Globus group id, or `any`, with `access: [read, members, manage]`. 
+    * `members` is changing membership
+    * `manage` is changing or deleting the group.
+    * Creating a group needs `any` with `manage`
   * `index` -- a search index id, or `any`, with `access: [read, write, admin]`.
     * `admin` controls creation/deletion/other-admin-stuff
 * `audit` Path to audit logs. 

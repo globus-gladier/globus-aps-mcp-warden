@@ -205,3 +205,42 @@ async def test_unknown_kinds_and_levels_are_refused():
 def test_bad_rules_fail_at_load(rules):
     with pytest.raises(ValidationError):
         WardenConfig.model_validate({"resources": rules})
+
+
+G1 = "99999999-1111-1111-1111-111111111111"
+
+
+def g(access: str, id: str = G1) -> Grant:
+    return Grant("group", id, access)
+
+
+@pytest.mark.anyio
+async def test_group_access_levels_are_separate():
+    wd = warden({"group": G1, "access": ["members"]})
+    assert await attempt(wd, g("members")) == "done"
+    for level in ("read", "manage"):
+        assert isinstance(await attempt(wd, g(level)), Denied)
+    assert isinstance(
+        await attempt(wd, g("members", "99999999-2222-2222-2222-222222222222")), Denied
+    )
+
+
+@pytest.mark.anyio
+async def test_creating_a_group_needs_manage_on_any():
+    new = g("manage", "<new group>")
+    assert isinstance(await attempt(warden({"group": G1, "access": ["manage"]}), new), Denied)
+    assert await attempt(warden({"group": "any", "access": ["manage"]}), new) == "done"
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"group": G1, "access": ["run"]},
+        {"group": G1, "access": ["write"]},
+        {"group": G1},
+        {"group": "nope", "access": ["read"]},
+    ],
+)
+def test_bad_group_rules_fail_at_load(rule):
+    with pytest.raises(ValidationError):
+        WardenConfig.model_validate({"resources": [rule]})

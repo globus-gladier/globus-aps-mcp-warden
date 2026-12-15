@@ -47,6 +47,7 @@ GRANT_KINDS: dict[str, tuple[str, ...]] = {
     "index": ("read", "write", "admin"),
     "compute_endpoint": ("run", "manage"),
     "function": ("run", "manage"),
+    "group": ("read", "members", "manage"),
 }
 KINDS = ("collection", "flow", *GRANT_KINDS)
 
@@ -58,9 +59,10 @@ class ResourceRule(BaseModel):
       Access is explicit: `write` does not imply `read`. Prefixes must be absolute paths.
     - `flow`: a flow the caller may run, by id, or `any` to allow every flow (for setups that limit
       other resources but keep flows open). Flow rules grant nothing else, so no `read`/`write`.
-    - `index`, `compute_endpoint`, `function`: an id, or `any` for every one, with `access`
-      saying what may be done to it (index: read, write, admin; the others: run, manage). Levels are
-      explicit and imply nothing: `write` is not `read`, and `manage`/`admin` are not `run`/`read`.
+    - `index`, `compute_endpoint`, `function`, `group`: an id, or `any` for every one, with `access`
+      saying what may be done to it (index: read, write, admin; compute_endpoint and function: run,
+      manage; group: read, members, manage). Levels are explicit and imply nothing: `write` is not
+      `read`, and `manage`/`admin` are not `run`/`read`.
       Whatever doesn't exist yet (a call that creates one) is allowed only by `any` with the
       matching access.
     """
@@ -71,6 +73,7 @@ class ResourceRule(BaseModel):
     index: str | None = None
     compute_endpoint: str | None = None
     function: str | None = None
+    group: str | None = None
     read: list[str] = []
     write: list[str] = []
     access: list[str] = []  # for index, compute_endpoint and function rules only
