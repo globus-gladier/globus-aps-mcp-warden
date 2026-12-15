@@ -31,6 +31,8 @@ class ToolCall:
     call_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     # Everything the call reads or writes, when the host can say. Checked against `resources`.
     resources: tuple[Resource, ...] = ()
+    # The ids of flows this call will start or act on. Checked against `flow` rules.
+    flows: tuple[str, ...] = ()
 
 
 DenialKind = Literal["denied", "throttled", "declined", "audit_unavailable"]

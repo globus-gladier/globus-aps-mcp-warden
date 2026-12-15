@@ -4,10 +4,9 @@ Policy, rate limiting, approval and audit for MCP tool calls, installed into an 
 extension. It isn't tightly coupled to any particular MCP server, but it does have defined structures
 for Globus resources, for things like Collections.
 
-- **Restrict** tools by access level (`read` < `write` < `destructive`), by name, or with an allowlist.
-- **Rate limit** by tool, glob or access level.
-- **Ask the user** before chosen calls run, through MCP elicitation.
-- **Audit** every call to a JSON-lines file: the decision, then the result, linked by `call_id`.
+* Restrict by access level -- read/write/destructive
+* Add rate limits! 
+* Audit logs for all MCP tool usage
 
 Requires `mcp>=2.3,<3`.
 
@@ -26,25 +25,24 @@ resolver.bind(mcp)  # extensions are fixed at construction, so bind afterwards
 Extensions can only be passed to the `MCPServer` constructor. If you only want it when something
 is configured, check `warden.active` first.
 
-See [`examples/warden.example.yaml`](examples/warden.example.yaml) for every option.
-
 ### Rules
 
-| Key | Meaning |
-|---|---|
-| `max_access` | Highest access level that may run. |
-| `allow` | If present, only matching calls may run. `[]` allows nothing. |
-| `deny` | Matching calls never run. Wins over `allow`. |
-| `require_approval` | Matching calls need the user's approval first. |
-| `rate_limits` | `limit` calls per `per` seconds, shared by everything the rule matches. |
-| `resources` | If present, the parent directories each collection may `read` and `write`. |
-| `audit` | Where to write records, whether to include arguments, which levels fail closed. |
+See [`examples/warden.example.yaml`](examples/warden.example.yaml) for how these are configured.
 
-A rule selects by `access`, `tools` (globs), or both (both must match). Unknown keys and unknown
-access levels are errors, so a typo can't silently loosen a policy.
+* `max_access` Limit what tools can run
+  * Supports read/write/destructive
+* `allow` Specify exactly what tools can run
+* `deny` Deny specific tools
+* `require_approval` Bubble up calls to a user before running
+* `rate_limits` Limit cals per seconds
+* `resources` Limit payloads. Currently supports
+  * `collection`
+    * `read` and `write` take a list of paths
+  * `flow_id` -- str
+* `audit` Path to audit logs. 
 
-Checks run in this order: `max_access`, `deny`, `allow`, `resources`, rate limits, approval. Limits come before
-approval so a model can't flood the user with prompts, and a refused call uses no budget.
+
+Precedence of the above applied as follows: `max_access`, `deny`, `allow`, `resources`, rate limits, approval. 
 
 ### Path rules (`resources`)
 
@@ -111,7 +109,7 @@ sentence about approvals and limits to put in the server's instructions.
 - Rate limits and approvals are per process; nothing is persisted.
 - Audit files are not fsynced or tamper-evident, and records have no `principal` yet.
 - Approval needs a client with a back channel. Others fail closed.
-- Only path arguments can be constrained so far. Other argument values (for example, an allowlist of collection IDs for tools that touch no path) can't.
+- Only path arguments and flow ids can be constrained so far. Other argument values (for example, an allowlist of collection IDs for tools that touch no path) can't.
 - The extension id (`EXTENSION_ID`) is a placeholder; set a reverse-DNS id you own before publishing.
 
 ## Develop

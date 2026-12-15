@@ -17,6 +17,8 @@ resources:                   # optional: absent = paths are not checked. Present
   - collection: "collection-1"  # call touches must be under a listed directory for its
     read: ["/projects/a/"]   # collection, and a collection that isn't listed is refused. Access is explicit: write
     write: ["/scratch/"]     # does not imply read. Needs a resolver that reports paths.
+  - flow: "flow-id"          # a flow that may be run; unlisted flows are refused.
+                             # Use "flow: any" to leave flows open. No read/write here.
 
 rate_limits:                 # each rule is one shared budget for everything it matches
   - tools: ["*"]

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from globus_aps_mcp_warden.audit import AuditSink, JsonlSink
-from globus_aps_mcp_warden.config import RateLimitRule, Selector, WardenConfig
+from globus_aps_mcp_warden.config import ANY_FLOW, RateLimitRule, Selector, WardenConfig
 from globus_aps_mcp_warden.paths import segments, within
 from globus_aps_mcp_warden.ratelimit import SlidingWindow
 from globus_aps_mcp_warden.types import (
@@ -44,10 +44,9 @@ class Warden:
         audit = self.config.audit
         self._sink = sink or (JsonlSink(audit.file) if audit else None)
         self._clock = clock
-        self._collections = {
-            (r.collection or "").casefold(): (i, r)
-            for i, r in enumerate(self.config.resources or ())
-        }
+        rules = list(enumerate(self.config.resources or ()))
+        self._collections = {r.collection.casefold(): (i, r) for i, r in rules if r.collection}
+        self._flows = {r.flow.casefold(): i for i, r in rules if r.flow}
 
     def _validate_levels(self) -> None:
         cfg = self.config
@@ -106,8 +105,9 @@ class Warden:
             )
         if cfg.resources is not None:
             parts.append(
-                "File access is limited to particular directories on particular collections."
-                " A call that reaches outside them is refused; the error names what is allowed."
+                "File access is limited to particular directories on particular collections,"
+                " and only some flows may be run. A call that reaches outside them is refused;"
+                " the error names what is allowed."
             )
         if cfg.rate_limits:
             parts.append(
@@ -187,6 +187,21 @@ class Warden:
                     " retry or look for a way around it.",
                     rule=rule,
                 )
+        for flow in call.flows:
+            if (problem := self._flow_problem(flow)) is not None:
+                rule, why = problem
+                raise Denied(
+                    "denied",
+                    f"{call.tool} was refused: {why}. This is deployment configuration; do not"
+                    " retry or look for a way around it.",
+                    rule=rule,
+                )
+
+    def _flow_problem(self, flow: str) -> tuple[str, str] | None:
+        """(rule, explanation) if this flow may not be run, else None."""
+        if ANY_FLOW in self._flows or flow.casefold() in self._flows:
+            return None
+        return "resources (flow not listed)", f"{flow!r} is not a permitted flow"
 
     def _resource_problem(self, res: Resource) -> tuple[str, str] | None:
         """(rule, explanation) if this path may not be touched, else None."""

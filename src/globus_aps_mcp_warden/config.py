@@ -1,5 +1,6 @@
 """The warden config file: policy as data, kept separate from tool definitions."""
 
+import uuid
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -37,23 +38,35 @@ class RateLimitRule(Selector):
     per: float = Field(gt=0)
 
 
-class ResourceRule(BaseModel):
-    """The parent directories a caller may read and write within one collection.
+ANY_FLOW = "any"
 
-    A rule names what it covers with exactly one kind key (only `collection` exists so far; others,
-    such as `compute_endpoint`, can be added without changing existing rules).
-    Access is explicit: `write` does not imply `read`. Prefixes must be absolute paths.
+
+class ResourceRule(BaseModel):
+    """One thing a caller may use, named by exactly one kind key.
+
+    - `collection`: the parent directories the caller may read and write within that collection.
+      Access is explicit: `write` does not imply `read`. Prefixes must be absolute paths.
+    - `flow`: a flow the caller may run, by id, or `any` to allow every flow (for setups that limit
+      other resources but keep flows open). Flow rules grant nothing else, so no `read`/`write`.
+
+    New kinds (such as `compute_endpoint`) can be added without changing existing rules.
     """
 
     model_config = _STRICT
     collection: str | None = None
+    flow: str | None = None
     read: list[str] = []
     write: list[str] = []
 
     @model_validator(mode="after")
     def _check(self) -> "ResourceRule":
+        if (self.collection is None) == (self.flow is None):
+            raise ValueError("a resource rule needs exactly one of: collection, flow")
+        if self.flow is not None:
+            self._check_flow(self.flow)
+            return self
         if not self.collection:
-            raise ValueError("a resource rule needs exactly one of: collection")
+            raise ValueError("'collection' must not be empty")
         if not (self.read or self.write):
             raise ValueError(
                 f"collection {self.collection!r} grants nothing; remove it or list directories"
@@ -64,6 +77,17 @@ class ResourceRule(BaseModel):
                     f"{prefix!r} must be an absolute path (starting with '/') without '..'"
                 )
         return self
+
+    def _check_flow(self, flow: str) -> None:
+        if self.read or self.write:
+            raise ValueError("a flow rule can't have 'read' or 'write'; it only allows running")
+        if flow.casefold() != ANY_FLOW:
+            try:
+                uuid.UUID(flow)
+            except ValueError:
+                raise ValueError(
+                    f"flow must be a flow id (UUID) or {ANY_FLOW!r}, not {flow!r}"
+                ) from None
 
 
 class AuditConfig(BaseModel):
@@ -83,17 +107,24 @@ class WardenConfig(BaseModel):
     deny: list[Selector] = []
     require_approval: list[Selector] = []
     rate_limits: list[RateLimitRule] = []
-    # Absent: paths are not checked. Present: every path a call touches must lie under a
-    # directory listed here for its collection, and a collection that is not listed is refused
-    # (`resources: []` refuses every call that touches a path).
+    # Absent: nothing here is checked. Present: every path a call touches must lie under a
+    # directory listed here for its collection, and every flow it runs must be listed (or `any`
+    # flow allowed). A collection or flow that is not listed is refused (`resources: []`
+    # refuses every call that touches a path or runs a flow).
     resources: list[ResourceRule] | None = None
     audit: AuditConfig | None = None  # absent: no audit trail
 
     @model_validator(mode="after")
-    def _unique_collections(self) -> "WardenConfig":
-        collections = [(r.collection or "").casefold() for r in self.resources or ()]
+    def _unique(self) -> "WardenConfig":
+        rules = self.resources or []
+        collections = [r.collection.casefold() for r in rules if r.collection]
+        flows = [r.flow.casefold() for r in rules if r.flow]
         if len(collections) != len(set(collections)):
             raise ValueError("each collection may appear only once under 'resources'")
+        if len(flows) != len(set(flows)):
+            raise ValueError("each flow may appear only once under 'resources'")
+        if ANY_FLOW in flows and len(flows) > 1:
+            raise ValueError(f"'flow: {ANY_FLOW}' already allows every flow; remove the others")
         return self
 
 
