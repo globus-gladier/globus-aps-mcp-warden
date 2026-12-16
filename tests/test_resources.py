@@ -174,3 +174,9 @@ def test_resource_rules_activate_the_warden_and_are_mentioned_to_the_model():
 def test_bad_resource_rules_fail_when_loaded(rules):
     with pytest.raises(ValidationError):
         WardenConfig.model_validate({"resources": rules})
+
+
+def test_a_resource_rule_may_have_a_name_that_changes_nothing():
+    named = [{"name": "Tutorial 1", **RULES[0]}, RULES[1]]
+    assert warden(resources=named).config.resources[0].name == "Tutorial 1"
+    assert warden(resources=RULES).config.resources[0].name is None

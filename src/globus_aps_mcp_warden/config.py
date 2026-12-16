@@ -57,6 +57,8 @@ KINDS = ("collection", "flow", *GRANT_KINDS)
 class ResourceRule(BaseModel):
     """One thing a caller may use, named by exactly one kind key.
 
+    Any rule may have a `name`: a label for people, shown in reports. It is never matched.
+
     - `collection`: the parent directories the caller may read and write within that collection.
       Access is explicit: `write` does not imply `read`. Prefixes must be absolute paths.
     - `flow`: a flow the caller may run, by id, or `any` to allow every flow (for setups that limit
@@ -73,6 +75,7 @@ class ResourceRule(BaseModel):
     """
 
     model_config = _STRICT
+    name: str | None = None  # a label for people; never used to match anything
     collection: str | None = None
     flow: str | None = None
     index: str | None = None

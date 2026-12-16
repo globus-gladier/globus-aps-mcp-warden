@@ -74,13 +74,17 @@ Precedence of the above applied as follows: `max_access`, `deny`, `allow`, `reso
 
 ```yaml
 resources:
-  - collection: "6c54cade-bde5-45c1-bdea-f4bd71dba2cc"
+  - name: Project data  # providing name is Optional, for readability only.
+    collection: "6c54cade-bde5-45c1-bdea-f4bd71dba2cc"
     read:  ["/projects/a/", "/shared/"]
     write: ["/scratch/agent/"]
 ```
 
 A `resources` block significantly limits what payloads can be sent to the MCP Server (No resource block
 allows any paylods to any available tools)
+
+Every resource rule (of any kind) may have a `name`. It is only a label for readers and reports and
+is never matched against anything.
 
 Adding the Collection above will only allow operations made to that collection with the specified paths,
 and reject all other calls. For example, submitting a transfer to a different collection will result in
