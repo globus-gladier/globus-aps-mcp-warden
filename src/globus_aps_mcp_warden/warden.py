@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import re
 import sys
 import time
@@ -152,7 +153,8 @@ class Warden:
         `is_failure` lets the host say that a *returned* value is a failure (MCP reports tool
         errors as results, not exceptions) so the audit record says "error" rather than "ok".
         `summarize` picks a few identifying facts out of a successful result (such as the id of the
-        task a submission created) for the audit record. It must never raise or return secrets.
+        task a submission created) for the audit record. Calls at the lowest access level (reads)
+        are never summarised. It must never raise or return secrets.
         """
         try:
             await self._authorize(call, approver)
@@ -175,7 +177,9 @@ class Warden:
             self._record_quietly(call, "result", "error", error=type(e).__name__, started=started)
             raise
         failed = is_failure is not None and is_failure(result)
-        facts = None if failed else self._summary(summarize, result)
+        # Reads don't create anything, and would only echo the id they were asked about.
+        reading = call.access == self.levels[0]
+        facts = None if failed or reading else self._summary(summarize, result)
         self._record_quietly(
             call, "result", "error" if failed else "ok", started=started, result=facts
         )
@@ -322,7 +326,7 @@ class Warden:
             raise Denied(
                 "throttled",
                 f"Rate limit reached for {call.tool}: {rule.limit} calls per {rule.per:g}s"
-                f" (rate_limits[{i}]). Try again in about {wait:.0f}s.",
+                f" (rate_limits[{i}]). Try again in about {math.ceil(wait)}s.",
                 rule=f"rate_limits[{i}]",
             )
         for _, _, window in matching:  # only once every applicable limit has room

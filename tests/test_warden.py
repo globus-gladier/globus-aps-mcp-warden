@@ -386,11 +386,17 @@ async def test_unnamed_rules_and_other_denials_have_no_rule_name():
 async def test_a_summary_is_added_to_the_result_record_only_on_success():
     sink = Sink()
     g = warden(sink, audit={})
-    await g.run(call(), ok, summarize=lambda _: {"task_id": "t1"})
+    await g.run(call(GET, "write"), ok, summarize=lambda _: {"task_id": "t1"})
     assert sink.events[1]["result"] == {"task_id": "t1"}
 
     sink.events.clear()
-    await g.run(call(), ok, is_failure=lambda _: True, summarize=lambda _: {"task_id": "t1"})
+    await g.run(call(GET, "read"), ok, summarize=lambda _: {"task_id": "t1"})
+    assert "result" not in sink.events[1]  # reads only echo the id they were asked about
+
+    sink.events.clear()
+    await g.run(
+        call(GET, "write"), ok, is_failure=lambda _: True, summarize=lambda _: {"task_id": "t1"}
+    )
     assert "result" not in sink.events[1]
 
 
@@ -402,7 +408,7 @@ async def test_a_failing_summary_never_changes_the_result():
     def boom(_):
         raise RuntimeError("nope")
 
-    assert await g.run(call(), ok, summarize=boom) == "done"
+    assert await g.run(call(GET, "write"), ok, summarize=boom) == "done"
     assert sink.events[1]["outcome"] == "ok" and "result" not in sink.events[1]
 
 
@@ -427,3 +433,13 @@ def test_session_start_without_a_file_hashes_the_parsed_config_and_needs_a_sink(
     warden(sink, audit={}).record_session_start()
     assert "config_file" not in sink.events[0] and len(sink.events[0]["config_sha256"]) == 64
     warden(audit={}).record_session_start()  # no sink: nothing happens, nothing raises
+
+
+@pytest.mark.anyio
+async def test_the_wait_is_rounded_up_never_to_zero():
+    clock = Clock()
+    g = warden(clock=clock, rate_limits=[{"tools": ["*"], "limit": 1, "per": 5}])
+    await g.run(call(), ok)
+    clock.now += 4.8  # 0.2s left on the window
+    with pytest.raises(Denied, match="about 1s"):
+        await g.run(call(), ok)
