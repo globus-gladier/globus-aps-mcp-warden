@@ -125,3 +125,20 @@ async def test_allowlist_works_on_a_plain_server():
     assert not allowed.is_error
     assert blocked.is_error and "allow (not listed)" in blocked.content[0].text
     assert mcp.calls == ["peek"]  # type: ignore[attr-defined]
+
+
+@pytest.mark.anyio
+async def test_the_ids_of_what_a_call_created_are_audited_and_nothing_else_from_the_result():
+    sink = Sink()
+    mcp = plain_server(sink, audit={})
+
+    def submit() -> dict[str, str]:
+        return {"task_id": "t-1", "code": "Accepted", "message": "secret-ish detail"}
+
+    mcp.add_tool(submit, name="submit", annotations=ToolAnnotations(destructive_hint=False))
+    async with Client(mcp) as c:
+        await c.call_tool("submit", {})
+        await c.call_tool("peek", {})
+    results = {e["tool"]: e for e in sink.events if e["event"] == "result"}
+    assert results["submit"]["result"] == {"task_id": "t-1"}
+    assert "result" not in results["peek"]

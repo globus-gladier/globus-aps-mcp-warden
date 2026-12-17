@@ -343,3 +343,87 @@ def test_load_config_reads_yaml(tmp_path):
     )
     cfg = load_config(f)
     assert cfg.max_access == "write" and cfg.rate_limits[0].limit == 5
+
+
+# -- audit: names, result summaries, session start ----------------------------------------------
+
+C1 = "6c54cade-bde5-45c1-bdea-f4bd71dba2cc"
+
+
+@pytest.mark.anyio
+async def test_a_resource_denial_records_the_rules_name_but_keeps_the_rule_id():
+    from globus_aps_mcp_warden import Resource
+
+    sink = Sink()
+    g = warden(
+        sink,
+        audit={},
+        resources=[{"name": "Tutorial 1", "collection": C1, "read": ["/a/"]}],
+    )
+    c = ToolCall(
+        tool=GET,
+        access="read",
+        arguments={},
+        resources=(Resource(collection=C1, path="/b/", access="read"),),
+    )
+    with pytest.raises(Denied):
+        await g.run(c, ok)
+    (event,) = sink.events
+    assert event["rule"] == "resources[0].read"
+    assert event["rule_name"] == "Tutorial 1"
+
+
+@pytest.mark.anyio
+async def test_unnamed_rules_and_other_denials_have_no_rule_name():
+    sink = Sink()
+    g = warden(sink, audit={}, deny=[{"tools": [DELETE]}])
+    with pytest.raises(Denied):
+        await g.run(call(DELETE, "destructive"), ok)
+    assert "rule_name" not in sink.events[0]
+
+
+@pytest.mark.anyio
+async def test_a_summary_is_added_to_the_result_record_only_on_success():
+    sink = Sink()
+    g = warden(sink, audit={})
+    await g.run(call(), ok, summarize=lambda _: {"task_id": "t1"})
+    assert sink.events[1]["result"] == {"task_id": "t1"}
+
+    sink.events.clear()
+    await g.run(call(), ok, is_failure=lambda _: True, summarize=lambda _: {"task_id": "t1"})
+    assert "result" not in sink.events[1]
+
+
+@pytest.mark.anyio
+async def test_a_failing_summary_never_changes_the_result():
+    sink = Sink()
+    g = warden(sink, audit={})
+
+    def boom(_):
+        raise RuntimeError("nope")
+
+    assert await g.run(call(), ok, summarize=boom) == "done"
+    assert sink.events[1]["outcome"] == "ok" and "result" not in sink.events[1]
+
+
+def test_session_start_identifies_the_run_and_its_configuration(tmp_path):
+    cfg = tmp_path / "warden.yaml"
+    cfg.write_text(
+        "max_access: write\nresources:\n  - {name: One, collection: " + C1 + ", read: [/a/]}\n"
+    )
+    sink = Sink()
+    g = Warden(load_config(cfg), sink=sink)
+    g.record_session_start(config_file=cfg, server="x 1.0")
+    (event,) = sink.events
+    assert event["event"] == "session_start" and event["server"] == "x 1.0"
+    assert event["config_file"] == str(cfg.resolve())
+    assert len(event["config_sha256"]) == 64
+    assert event["max_access"] == "write" and event["resources"] == ["One"]
+    assert "call_id" not in event
+
+
+def test_session_start_without_a_file_hashes_the_parsed_config_and_needs_a_sink():
+    sink = Sink()
+    warden(sink, audit={}).record_session_start()
+    assert "config_file" not in sink.events[0] and len(sink.events[0]["config_sha256"]) == 64
+    warden(audit={}).record_session_start()  # no sink: nothing happens, nothing raises

@@ -1,10 +1,13 @@
 """Runs a call through policy, rate limits, approval and audit around the real execution."""
 
+import hashlib
 import json
+import re
 import sys
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from globus_aps_mcp_warden.audit import AuditSink, JsonlSink
@@ -142,17 +145,25 @@ class Warden:
         approver: Approver | None = None,
         *,
         is_failure: Callable[[T], bool] | None = None,
+        summarize: Callable[[T], dict[str, Any] | None] | None = None,
     ) -> T:
         """Authorize, audit and run one call.
 
         `is_failure` lets the host say that a *returned* value is a failure (MCP reports tool
         errors as results, not exceptions) so the audit record says "error" rather than "ok".
+        `summarize` picks a few identifying facts out of a successful result (such as the id of the
+        task a submission created) for the audit record. It must never raise or return secrets.
         """
         try:
             await self._authorize(call, approver)
         except Denied as denied:
             self._record_quietly(
-                call, "decision", denied.kind, rule=denied.rule, reason=str(denied)
+                call,
+                "decision",
+                denied.kind,
+                rule=denied.rule,
+                rule_name=self._rule_name(denied.rule),
+                reason=str(denied),
             )
             raise
         self._audit_before_running(call)
@@ -164,8 +175,27 @@ class Warden:
             self._record_quietly(call, "result", "error", error=type(e).__name__, started=started)
             raise
         failed = is_failure is not None and is_failure(result)
-        self._record_quietly(call, "result", "error" if failed else "ok", started=started)
+        facts = None if failed else self._summary(summarize, result)
+        self._record_quietly(
+            call, "result", "error" if failed else "ok", started=started, result=facts
+        )
         return result
+
+    @staticmethod
+    def _summary[T](summarize: Callable[[T], dict[str, Any] | None] | None, result: T) -> Any:
+        if summarize is None:
+            return None
+        try:
+            return summarize(result) or None
+        except Exception as e:  # a summary is a convenience; it must never change a result
+            print(f"[globus_aps_mcp_warden] result summary failed: {e}", file=sys.stderr)
+            return None
+
+    def _rule_name(self, rule: str | None) -> str | None:
+        """The `name` of the resource rule a denial refers to, e.g. "resources[1].read"."""
+        match = re.match(r"resources\[(\d+)\]", rule or "")
+        rules = self.config.resources or []
+        return rules[int(match[1])].name if match and int(match[1]) < len(rules) else None
 
     async def _authorize(self, call: ToolCall, approver: Approver | None) -> None:
         if rule := self._policy_rule(call.tool, call.access):
@@ -349,6 +379,36 @@ class Warden:
             return
         try:
             self._sink.emit(self._event(call, event, outcome, **extra))
+        except Exception as e:
+            print(f"[globus_aps_mcp_warden] audit write failed: {e}", file=sys.stderr)
+
+    def record_session_start(self, *, config_file: Path | str | None = None, **info: Any) -> None:
+        """Mark the start of a run in the audit trail, so records from different runs (and the
+        configuration each ran under) can be told apart. The hash is of the file's exact bytes
+        when `config_file` is given, otherwise of the parsed configuration."""
+        if not self._sink:
+            return
+        if config_file:
+            digest = hashlib.sha256(Path(config_file).read_bytes()).hexdigest()
+        else:
+            digest = hashlib.sha256(self.config.model_dump_json().encode()).hexdigest()
+        cfg = self.config
+        record = {
+            "ts": datetime.now(UTC).isoformat(),
+            "event": "session_start",
+            "config_file": str(Path(config_file).resolve()) if config_file else None,
+            "config_sha256": digest,
+            "max_access": cfg.max_access,
+            "allow": [t for rule in cfg.allow for t in rule.tools] if cfg.allow else None,
+            "resources": (
+                [r.name or "(unnamed)" for r in cfg.resources]
+                if cfg.resources is not None
+                else None
+            ),
+            **info,
+        }
+        try:
+            self._sink.emit({k: v for k, v in record.items() if v is not None})
         except Exception as e:
             print(f"[globus_aps_mcp_warden] audit write failed: {e}", file=sys.stderr)
 

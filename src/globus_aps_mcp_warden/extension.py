@@ -19,6 +19,19 @@ from globus_aps_mcp_warden.elicitation import elicit_approver
 from globus_aps_mcp_warden.types import Denied, Resolver
 from globus_aps_mcp_warden.warden import Warden
 
+# Ids worth keeping in the audit record of a successful call, so a submission can be tied to the
+# Globus task or run it created. Nothing else from the result is recorded.
+RESULT_ID_KEYS = ("task_id", "run_id")
+
+
+def _summarize(result: HandlerResult) -> dict[str, Any] | None:
+    data = result.structured_content if isinstance(result, CallToolResult) else None
+    if isinstance(data, dict) and isinstance(data.get("data"), dict):
+        data = data["data"]
+    if not isinstance(data, dict):
+        return None
+    return {k: data[k] for k in RESULT_ID_KEYS if isinstance(data.get(k), str)}
+
 
 def _is_error(result: HandlerResult) -> bool:
     if isinstance(result, CallToolResult):
@@ -53,7 +66,11 @@ class WardenExtension(Extension):
 
         try:
             return await self._guard.run(
-                call, execute, approver=elicit_approver(ctx), is_failure=_is_error
+                call,
+                execute,
+                approver=elicit_approver(ctx),
+                is_failure=_is_error,
+                summarize=_summarize,
             )
         except Denied as denied:
             return CallToolResult(

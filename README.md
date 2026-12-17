@@ -65,7 +65,7 @@ See [`examples/warden.example.yaml`](examples/warden.example.yaml) for how these
   * `gcs_endpoint` -- the hostname of a Globus Connect Server install (no `https://`), or `any`, with `access: [read, manage]`. The server sends its token to that host, so an unlisted host is refused
   * `index` -- a search index id, or `any`, with `access: [read, write, admin]`.
     * `admin` controls creation/deletion/other-admin-stuff
-* `audit` Path to audit logs. 
+* `audit` Path to audit logs (JSON lines).
 
 
 Precedence of the above applied as follows: `max_access`, `deny`, `allow`, `resources`, rate limits, approval. 
